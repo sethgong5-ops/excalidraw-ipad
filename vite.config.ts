@@ -38,6 +38,8 @@ export default defineConfig({
         globIgnores: ["**/fonts/Xiaolai/**"],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
         navigateFallback: "index.html",
+        // 同步接口的请求不归离线缓存管，一律直接走网络
+        navigateFallbackDenylist: [/\/api\//],
         cleanupOutdatedCaches: true,
         runtimeCaching: [
           {
@@ -53,6 +55,10 @@ export default defineConfig({
       },
     }),
   ],
+  server: {
+    // 开发时把同步接口转给本机跑着的同步服务（npm run server）
+    proxy: { "/api": "http://127.0.0.1:8787" },
+  },
   build: {
     target: "es2022",
     chunkSizeWarningLimit: 4000,

@@ -13,6 +13,8 @@ import type {
   ExcalidrawInitialDataState,
 } from "@excalidraw/excalidraw/types";
 
+import type { SyncMeta } from "./sync";
+
 type Elements = NonNullable<ExcalidrawInitialDataState["elements"]>;
 
 export interface SavedScene {
@@ -21,6 +23,15 @@ export interface SavedScene {
   elements: Elements;
   appState: Partial<AppState>;
   files: BinaryFiles;
+  /** 开了同步时，同步到哪一步了。和图形存在同一条记录里，两者不会对不上。 */
+  sync?: SyncMeta;
+}
+
+/** 开了同步时，保存要多带的两样东西。 */
+export interface SyncHooks {
+  getMeta(): SyncMeta;
+  /** 这个图形服务器是不是还不知道。 */
+  isUnsynced(element: Elements[number]): boolean;
 }
 
 const DB_NAME = "excalidraw-ipad";
@@ -85,13 +96,23 @@ export async function loadScene(): Promise<SavedScene | null> {
   }
 }
 
-/** 从当前状态里挑出要存的部分。 */
+/**
+ * 从当前状态里挑出要存的部分。
+ *
+ * 已删除的图形一般不存。例外是开了同步、而这次删除还没传到服务器的：
+ * 这种要留着，否则关掉再打开之后，“删了”这件事就传不出去了，
+ * 下次同步时服务器会把它原样发回来。
+ */
 export function snapshot(
   elements: Elements,
   appState: AppState,
   files: BinaryFiles,
+  sync?: SyncHooks | null,
 ): SavedScene {
-  const live = elements.filter((element) => !element.isDeleted);
+  const kept = elements.filter(
+    (element) => !element.isDeleted || sync?.isUnsynced(element),
+  );
+  const live = kept.filter((element) => !element.isDeleted);
 
   const keptState: Record<string, unknown> = {};
   for (const key of KEPT_APP_STATE) {
@@ -116,9 +137,10 @@ export function snapshot(
   return {
     version: 1,
     savedAt: Date.now(),
-    elements: live,
+    elements: kept,
     appState: keptState as Partial<AppState>,
     files: usedFiles,
+    ...(sync ? { sync: sync.getMeta() } : {}),
   };
 }
 
@@ -130,7 +152,7 @@ export async function saveScene(scene: SavedScene): Promise<void> {
  * 自动保存：把最新的状态记下来，停笔一小会儿后写入。
  * 页面被切到后台或关闭时立刻写一次。
  */
-export function createAutosave() {
+export function createAutosave(getSync?: () => SyncHooks | null) {
   let pending: (() => SavedScene) | null = null;
   let timer: number | null = null;
   let firstPendingAt = 0;
@@ -162,7 +184,7 @@ export function createAutosave() {
       firstPendingAt = now;
     }
     // 先只记下引用，真正写入时再整理，免得每动一下都做一遍。
-    pending = () => snapshot(elements, appState, files);
+    pending = () => snapshot(elements, appState, files, getSync?.());
     if (timer !== null) {
       window.clearTimeout(timer);
     }
