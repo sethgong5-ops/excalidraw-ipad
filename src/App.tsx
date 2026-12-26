@@ -3,6 +3,7 @@ import "@excalidraw/excalidraw/index.css";
 import type { ExcalidrawImperativeAPI } from "@excalidraw/excalidraw/types";
 import { useEffect, useState } from "react";
 
+import { withDeviceDefaults } from "./device";
 import { SyncBadge } from "./SyncBadge";
 import type { SyncControls, SyncView } from "./SyncBadge";
 import { createAutosave, loadScene } from "./storage";
@@ -83,8 +84,8 @@ function createController() {
 
   return {
     controls,
-    /** 打开时读回上次的画，交给 Excalidraw 当起始内容。 */
-    initialData: () => saved,
+    /** 打开时读回上次的画，补上这台设备的默认状态，交给 Excalidraw 当起始内容。 */
+    initialData: async () => withDeviceDefaults(await saved),
 
     mount() {
       autosave = createAutosave(() => engine);
