@@ -10,6 +10,7 @@
  *   两根手指点一下     撤销
  *   三根手指点一下     重做
  *   一根手指点一下     收起正在编辑的文字
+ *   一根手指连点两下   切到橡皮擦，再连点两下换回刚才的工具
  *   落笔时碰到的手掌   不理会，也不会打断正在画的那一笔
  *
  * 笔的事件原样放行，画图本身还是 Excalidraw 在做。
@@ -51,6 +52,8 @@ let lastPenContactAt = Number.NEGATIVE_INFINITY;
 let gestureEventsBlocked = false;
 /** 最近一次被手指碰到的画布，撤销的快捷键发给它所在的那个 Excalidraw。 */
 let lastCanvas: HTMLCanvasElement | null = null;
+/** 上一次单指点按的时刻和位置，用来认“连点两下”。 */
+let lastSingleTap: { at: number; x: number; y: number } | null = null;
 
 // ---------------------------------------------------------------------------
 // 对外的两个入口
@@ -175,8 +178,12 @@ function finishPointer(event: PointerEvent, cancelled: boolean): void {
   if (result.navigated) {
     scheduleSharpen();
   }
+  if (result.tapFingers !== 1) {
+    // 拖动、多指点按、被当成手掌的触摸，都会打断“连点两下”。
+    lastSingleTap = null;
+  }
   if (result.tapFingers !== null) {
-    handleTap(result.tapFingers, now);
+    handleTap(result.tapFingers, now, { x: event.clientX, y: event.clientY });
   }
 }
 
@@ -355,11 +362,12 @@ function restoreViewAtStart(): void {
 }
 
 // ---------------------------------------------------------------------------
-// 点按：撤销、重做、收起文字
+// 点按：撤销、重做、收起文字、切橡皮擦
 // ---------------------------------------------------------------------------
 
-function handleTap(fingers: number, now: number): void {
+function handleTap(fingers: number, now: number, at: Point): void {
   if (pensDown.size > 0 || now - lastPenContactAt < CONFIG.penGuardMs) {
+    lastSingleTap = null;
     return;
   }
   if (fingers === CONFIG.undoTapFingers) {
@@ -376,8 +384,39 @@ function handleTap(fingers: number, now: number): void {
     ) {
       // 文字框失去焦点时，Excalidraw 会把文字定下来。
       active.blur();
+      // 这一下已经用来收起文字了，不算进“连点两下”。
+      lastSingleTap = null;
+      return;
+    }
+    const previous = lastSingleTap;
+    lastSingleTap = { at: now, x: at.x, y: at.y };
+    if (
+      CONFIG.eraserDoubleTap &&
+      previous &&
+      now - previous.at <= CONFIG.doubleTapMs &&
+      Math.hypot(at.x - previous.x, at.y - previous.y) <= CONFIG.doubleTapSlopPx
+    ) {
+      lastSingleTap = null;
+      toggleEraser();
     }
   }
+}
+
+/**
+ * 在橡皮擦和刚才的工具之间来回切。
+ *
+ * Apple Pencil 笔身上的双击只发给原生 app，网页收不到，
+ * 所以这里用“一根手指连点两下”代替它。
+ * 记住“刚才的工具”这件事 Excalidraw 自己在做：切到橡皮擦时它会记下来，
+ * 带着 toggle 再切一次就换回去。
+ */
+function toggleEraser(): void {
+  if (!api) {
+    return;
+  }
+  const wasEraser = api.getAppState().activeTool.type === "eraser";
+  api.setActiveTool({ type: "eraser" }, { toggle: true });
+  toast(wasEraser ? "换回刚才的工具" : "橡皮擦");
 }
 
 /**
@@ -457,6 +496,7 @@ function resetAll(): void {
   tracker.reset();
   ownedTouches.clear();
   pensDown.clear();
+  lastSingleTap = null;
   gestureEventsBlocked = false;
   cancelFlush();
   if (wasNavigating) {

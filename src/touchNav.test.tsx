@@ -308,7 +308,137 @@ describe("笔模式下，画布上的手指", () => {
   });
 });
 
+/** 一根手指点一下；gap 是离上一次动作隔了多久（毫秒）。 */
+function fingerTap(x: number, y: number, gap: number) {
+  tick(gap);
+  pointer("pointerdown", "touch", 10, x, y);
+  tick(60);
+  pointer("pointerup", "touch", 10, x, y);
+}
+
+const activeTool = () => api.getAppState().activeTool.type;
+
+describe("笔模式下，一根手指连点两下", () => {
+  beforeEach(async () => {
+    setPenMode(true);
+    act(() => api.setActiveTool({ type: "freedraw" }));
+    await nextFrame();
+  });
+
+  it("切到橡皮擦，再连点两下换回刚才的工具", async () => {
+    fingerTap(300, 300, 1000);
+    fingerTap(305, 298, 150);
+    await nextFrame();
+    expect(activeTool()).toBe("eraser");
+    expect(api.getAppState().toast?.message).toBe("橡皮擦");
+
+    fingerTap(300, 300, 1000);
+    fingerTap(300, 300, 150);
+    await nextFrame();
+    expect(activeTool()).toBe("freedraw");
+    // 手指没有画出、也没有擦掉任何东西
+    expect(liveElements()).toHaveLength(0);
+  });
+
+  it("换回的是切过去之前用的那个工具，不一定是画笔", async () => {
+    act(() => api.setActiveTool({ type: "rectangle" }));
+    await nextFrame();
+    fingerTap(300, 300, 1000);
+    fingerTap(300, 300, 150);
+    await nextFrame();
+    expect(activeTool()).toBe("eraser");
+    fingerTap(300, 300, 1000);
+    fingerTap(300, 300, 150);
+    await nextFrame();
+    expect(activeTool()).toBe("rectangle");
+  });
+
+  it("切到橡皮擦后，笔不再画线", async () => {
+    // 擦除本身是 Excalidraw 的事；这个模拟环境里画布没有尺寸，验证不了擦掉了什么，
+    // 这里只确认笔拿到的已经是橡皮擦，而不是画笔。
+    fingerTap(600, 500, 1000);
+    fingerTap(600, 500, 150);
+    await nextFrame();
+    expect(activeTool()).toBe("eraser");
+    tick(1000);
+    pointer("pointerdown", "pen", 50, 60, 2);
+    for (let y = 4; y <= 40; y += 4) {
+      tick(8);
+      pointer("pointermove", "pen", 50, 60, y);
+      await nextFrame();
+    }
+    pointer("pointerup", "pen", 50, 60, 40);
+    await nextFrame();
+    expect(liveElements().filter((el) => el.type === "freedraw")).toHaveLength(0);
+    expect(activeTool()).toBe("eraser");
+  });
+
+  it("只点一下，或者两下隔得太久，不切", async () => {
+    fingerTap(300, 300, 1000);
+    await nextFrame();
+    expect(activeTool()).toBe("freedraw");
+    fingerTap(300, 300, 800);
+    await nextFrame();
+    expect(activeTool()).toBe("freedraw");
+  });
+
+  it("两下离得太远，不切", async () => {
+    fingerTap(300, 300, 1000);
+    fingerTap(420, 300, 150);
+    await nextFrame();
+    expect(activeTool()).toBe("freedraw");
+  });
+
+  it("中间拖动过画布，不切", async () => {
+    fingerTap(300, 300, 1000);
+    tick(100);
+    pointer("pointerdown", "touch", 10, 300, 300);
+    pointer("pointermove", "touch", 10, 340, 330);
+    pointer("pointerup", "touch", 10, 340, 330);
+    fingerTap(340, 330, 100);
+    await nextFrame();
+    expect(activeTool()).toBe("freedraw");
+  });
+
+  it("两指点按（撤销）不会被算成连点的一下", async () => {
+    fingerTap(300, 300, 1000);
+    tick(100);
+    pointer("pointerdown", "touch", 10, 300, 300);
+    pointer("pointerdown", "touch", 11, 360, 300);
+    tick(60);
+    pointer("pointerup", "touch", 10, 300, 300);
+    pointer("pointerup", "touch", 11, 360, 300);
+    fingerTap(300, 300, 100);
+    await nextFrame();
+    expect(activeTool()).toBe("freedraw");
+  });
+
+  it("笔刚离开屏幕时碰到的两下，不切", async () => {
+    tick(1000);
+    pointer("pointerdown", "pen", 50, 700, 100);
+    pointer("pointerup", "pen", 50, 700, 100);
+    await nextFrame();
+    const drawn = liveElements().length;
+    fingerTap(300, 500, 50);
+    fingerTap(300, 500, 100);
+    await nextFrame();
+    expect(activeTool()).toBe("freedraw");
+    expect(liveElements()).toHaveLength(drawn);
+  });
+});
+
 describe("没开笔模式时", () => {
+  it("一根手指连点两下不切橡皮擦", async () => {
+    setPenMode(false);
+    act(() => api.setActiveTool({ type: "rectangle" }));
+    await nextFrame();
+    fingerTap(300, 300, 1000);
+    fingerTap(300, 300, 150);
+    await nextFrame();
+    expect(activeTool()).not.toBe("eraser");
+  });
+
+
   it("手指照旧交给 Excalidraw：用画笔工具能画出线", async () => {
     setPenMode(false);
     act(() => api.setActiveTool({ type: "freedraw" }));
