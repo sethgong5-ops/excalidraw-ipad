@@ -2,7 +2,7 @@
 /**
  * 真的把同步服务跑起来，用两个“设备”对着它同步。
  * 这里的设备用一个最简单的假画布（规则和 Excalidraw 的合并一致），
- * 为的是把同步本身测清楚；和真实 Excalidraw 一起的测试在 src/syncScene.test.tsx。
+ * 为的是把同步本身测清楚；和真的画板一起的测试在 src/app.test.ts。
  */
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";

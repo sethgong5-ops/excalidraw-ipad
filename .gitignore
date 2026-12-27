@@ -1,6 +1,5 @@
 node_modules
 dist
-public/fonts
 # 同步服务的数据和口令，不进仓库
 data
 .env

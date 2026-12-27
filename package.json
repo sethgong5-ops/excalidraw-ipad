@@ -1,28 +1,21 @@
 {
-  "name": "excalidraw-ipad",
+  "name": "board",
   "private": true,
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "fonts": "node scripts/copy-fonts.mjs",
-    "dev": "npm run fonts && vite --host",
-    "build": "npm run fonts && tsc --noEmit && vite build",
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
     "server": "node server/server.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
   "dependencies": {
-    "@excalidraw/excalidraw": "0.18.0-0d9da45",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "perfect-freehand": "1.2.3"
   },
   "devDependencies": {
-    "@testing-library/react": "^16.3.3",
     "@types/node": "^22.20.8",
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^5.0.0",
     "fake-indexeddb": "^6.2.9",
     "jsdom": "^26.0.0",
     "typescript": "^5.6.0",

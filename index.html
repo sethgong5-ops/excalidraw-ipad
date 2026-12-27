@@ -4,35 +4,19 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
     />
     <!-- 添加到主屏幕后，不带 Safari 的地址栏打开 -->
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-title" content="Excalidraw" />
+    <meta name="apple-mobile-web-app-title" content="画板" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" href="./icons/icon-192.png" />
-    <title>Excalidraw</title>
-    <style>
-      html,
-      body,
-      #root {
-        height: 100%;
-        margin: 0;
-      }
-      /* 固定住页面本身，手指拖动时只动画布，不带着整页回弹 */
-      body {
-        position: fixed;
-        inset: 0;
-        overflow: hidden;
-        overscroll-behavior: none;
-        -webkit-touch-callout: none;
-      }
-    </style>
+    <title>画板</title>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

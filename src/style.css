@@ -1,0 +1,206 @@
+/* 整个页面就是一张画布，上面浮着工具栏。 */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  /* 固定住页面本身：手指拖动时只动画布，不带着整页滚动、回弹 */
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  overscroll-behavior: none;
+  font: 14px/1.4 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: #1e1e1e;
+  /* 长按不弹出菜单、不选中文字、点按没有灰色闪烁 */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.board {
+  position: absolute;
+  inset: 0;
+  /* 画布上的触摸全由代码处理，浏览器不要自己滚动、缩放 */
+  touch-action: none;
+  cursor: crosshair;
+}
+.board[data-tool="eraser"] {
+  cursor: cell;
+}
+.board[data-tool="pan"] {
+  cursor: grab;
+}
+.board canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* ------------------------------------------------------------ 工具栏 */
+
+.toolbar {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  max-width: calc(100% - 20px);
+  overflow-x: auto;
+  background: #fff;
+  border: 1px solid #e3e3e3;
+  border-radius: 12px;
+  box-shadow: 0 2px 10px rgb(0 0 0 / 8%);
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.toolbar button {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+}
+.toolbar button.on {
+  background: #e7ecff;
+  color: #3b5bdb;
+}
+.toolbar button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.toolbar .sep {
+  flex: none;
+  width: 1px;
+  height: 22px;
+  margin: 0 4px;
+  background: #e3e3e3;
+}
+.toolbar .dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+}
+.toolbar .dot.ink {
+  background: currentColor;
+}
+
+/* -------------------------------------------------------------- 同步 */
+
+.sync-badge {
+  position: absolute;
+  top: max(10px, env(safe-area-inset-top));
+  right: max(10px, env(safe-area-inset-right));
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid #e3e3e3;
+  border-radius: 16px;
+  background: #fff;
+  font-size: 13px;
+  color: #666;
+}
+.sync-badge[data-status="synced"] {
+  color: #2f9e44;
+}
+.sync-badge[data-status="denied"],
+.sync-badge[data-status="offline"] {
+  color: #e03131;
+}
+
+.dialog {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgb(0 0 0 / 25%);
+  -webkit-user-select: text;
+  user-select: text;
+}
+.dialog[hidden] {
+  display: none;
+}
+.dialog form {
+  width: min(360px, calc(100% - 40px));
+  padding: 20px;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 10px 40px rgb(0 0 0 / 20%);
+}
+.dialog h2 {
+  margin: 0 0 6px;
+  font-size: 17px;
+}
+.dialog p {
+  margin: 0 0 14px;
+  color: #666;
+}
+.dialog input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 40px;
+  padding: 0 10px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 16px; /* 小于 16px 时 iPad 会在输入时放大页面 */
+}
+.dialog .row {
+  display: flex;
+  gap: 8px;
+  margin-top: 16px;
+}
+.dialog .grow {
+  flex: 1;
+}
+.dialog button {
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  background: #fff;
+}
+.dialog button.primary {
+  border-color: #3b5bdb;
+  background: #3b5bdb;
+  color: #fff;
+}
+.dialog [hidden] {
+  display: none;
+}
+
+/* -------------------------------------------------------------- 提示 */
+
+.toast {
+  position: absolute;
+  bottom: max(24px, env(safe-area-inset-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 6px 14px;
+  border-radius: 16px;
+  background: rgb(30 30 30 / 85%);
+  color: #fff;
+  opacity: 0;
+  transition: opacity 0.15s;
+  pointer-events: none;
+}
+.toast.show {
+  opacity: 1;
+}

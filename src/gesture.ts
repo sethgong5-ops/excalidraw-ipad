@@ -1,5 +1,5 @@
 /**
- * 手势的纯计算部分：不碰页面，也不碰 Excalidraw，所以可以单独测试。
+ * 手势的纯计算部分：不碰页面，所以可以单独测试。
  *
  * 它只回答两个问题：
  * 1. 手指这样移动之后，画布该怎么平移和缩放？
@@ -11,7 +11,10 @@ export interface Point {
   y: number;
 }
 
-/** 画布当前的位置和缩放，含义和 Excalidraw 的 scrollX / scrollY / zoom.value 相同。 */
+/**
+ * 画布当前的位置和缩放。
+ * 画上的一点 (x, y) 显示在页面上的 ((x + scrollX) * zoom, (y + scrollY) * zoom)。
+ */
 export interface Viewport {
   scrollX: number;
   scrollY: number;
@@ -68,7 +71,7 @@ const clamp = (value: number, min: number, max: number) =>
  * 先算出移动前中心点对应画面上的哪个位置，再反推移动后画布该在哪。
  * 这样平移和缩放用同一个式子就都对了。
  *
- * offset 是画布左上角在页面里的位置（Excalidraw 的 offsetLeft / offsetTop）。
+ * offset 是画布左上角在页面里的位置。
  */
 export function applyPanZoom(
   viewport: Viewport,
