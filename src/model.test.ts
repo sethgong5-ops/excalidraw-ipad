@@ -143,6 +143,15 @@ describe("存和传", () => {
     expect(board.get(a.id)?.points).toHaveLength(6);
   });
 
+  it("规整的形状也是一笔：只有两个点，多一个 shape", () => {
+    const board = new Board();
+    const rect = board.add({ color: "#000", size: 4, pressure: false, points: [0, 0, 0.5, 10, 10, 0.5], shape: "rect" });
+    expect(isStroke(rect)).toBe(true);
+    expect(isStroke(forWire({ ...rect, isDeleted: true }))).toBe(true); // 删掉后不带点
+    expect(isStroke({ ...rect, shape: "star" })).toBe(false);
+    expect(isStroke({ ...rect, points: [0, 0, 0.5, 10, 10, 0.5, 20, 20, 0.5] })).toBe(false);
+  });
+
   it("load 只收合格的笔迹，并清空撤销记录", () => {
     const board = new Board();
     const a = board.add(line);

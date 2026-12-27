@@ -9,6 +9,8 @@ import { getStroke } from "perfect-freehand";
 
 import { CONFIG } from "./config";
 import type { Stroke } from "./model";
+import { outlinePoints } from "./shapes";
+import type { Shape } from "./shapes";
 
 export interface Bounds {
   minX: number;
@@ -95,6 +97,45 @@ export function inkBounds(ink: InkInput): Bounds {
 interface Geometry {
   path: Path2D;
   bounds: Bounds;
+  /**
+   * 这条路径怎么画。
+   * false：路径是笔迹的轮廓，往里填色。
+   * true：路径是形状的中线（直线、方框、椭圆），沿着它描一道和笔一样粗的线。
+   */
+  stroked: boolean;
+  /** 橡皮擦用来判断碰没碰到的那串点。 */
+  hit: InkInput;
+}
+
+/** 规整形状的那两个点，换成 shapes.ts 里的写法。 */
+export function shapeOf(stroke: Pick<Stroke, "shape" | "points">): Shape | null {
+  if (!stroke.shape || stroke.points.length !== 6) {
+    return null;
+  }
+  const p = stroke.points;
+  return { kind: stroke.shape, x1: p[0], y1: p[1], x2: p[3], y2: p[4] };
+}
+
+/** 规整形状的中线。 */
+export function shapePath(shape: Shape): Path2D {
+  const path = new Path2D();
+  if (shape.kind === "line") {
+    path.moveTo(shape.x1, shape.y1);
+    path.lineTo(shape.x2, shape.y2);
+  } else if (shape.kind === "rect") {
+    path.rect(shape.x1, shape.y1, shape.x2 - shape.x1, shape.y2 - shape.y1);
+  } else {
+    path.ellipse(
+      (shape.x1 + shape.x2) / 2,
+      (shape.y1 + shape.y2) / 2,
+      Math.abs(shape.x2 - shape.x1) / 2,
+      Math.abs(shape.y2 - shape.y1) / 2,
+      0,
+      0,
+      Math.PI * 2,
+    );
+  }
+  return path;
 }
 
 /**
@@ -106,13 +147,51 @@ const cache = new WeakMap<number[], Geometry>();
 export function geometry(stroke: Stroke): Geometry {
   let entry = cache.get(stroke.points);
   if (!entry) {
-    entry = {
-      path: new Path2D(inkPathData(stroke, true)),
-      bounds: inkBounds(stroke),
-    };
+    const shape = shapeOf(stroke);
+    if (shape) {
+      // 橡皮擦把形状当成一条沿着轮廓走的线来判断
+      const outline = outlinePoints(shape);
+      const points: number[] = [];
+      for (let i = 0; i < outline.length; i += 2) {
+        points.push(outline[i], outline[i + 1], 0.5);
+      }
+      entry = {
+        path: shapePath(shape),
+        bounds: inkBounds(stroke),
+        stroked: true,
+        hit: { points, size: stroke.size, pressure: false },
+      };
+    } else {
+      entry = {
+        path: new Path2D(inkPathData(stroke, true)),
+        bounds: inkBounds(stroke),
+        stroked: false,
+        hit: stroke,
+      };
+    }
     cache.set(stroke.points, entry);
   }
   return entry;
+}
+
+/** 按 geometry 说的办法，把一笔画到画布上。 */
+export function paint(
+  ctx: CanvasRenderingContext2D,
+  path: Path2D,
+  stroked: boolean,
+  color: string,
+  size: number,
+): void {
+  if (stroked) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = size;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "miter"; // 方框的角是尖的
+    ctx.stroke(path);
+  } else {
+    ctx.fillStyle = color;
+    ctx.fill(path);
+  }
 }
 
 /** 点 p 到线段 ab 的距离的平方。 */

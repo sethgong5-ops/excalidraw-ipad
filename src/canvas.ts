@@ -4,6 +4,7 @@
  * 谁做什么：
  *
  *   笔            画，或者擦（看当前工具；笔上带橡皮擦键的，按着那个键就是擦）
+ *   画完不抬笔停一下 这一笔变成规整的直线、方框或圆；接着移动笔还能调
  *   一根手指拖动   平移画布
  *   两根手指       平移加缩放
  *   两根手指点一下  撤销
@@ -24,8 +25,10 @@
 import { CONFIG } from "./config";
 import { GestureTracker, applyPanZoom } from "./gesture";
 import type { Point, Viewport } from "./gesture";
-import { eraserHits, geometry, inkBounds, inkPathData } from "./ink";
+import { eraserHits, geometry, inkPathData, paint, shapePath } from "./ink";
 import type { Board, Stroke } from "./model";
+import { adjust, recognize } from "./shapes";
+import type { Shape } from "./shapes";
 
 export type Tool = "pen" | "eraser";
 
@@ -53,6 +56,22 @@ interface LiveStroke {
   predicted: number[];
   lastClientX: number;
   lastClientY: number;
+  /** 笔上一次“明显动了”时在哪。之后一直没离开这附近，就是停住了。 */
+  holdX: number;
+  holdY: number;
+  holdTimer: ReturnType<typeof setTimeout> | null;
+  /** 停住之后认出来的形状。有了它，这一笔就按形状画，不再记新的点。 */
+  snapped: {
+    /** 现在的样子（笔没抬时可以接着调）。 */
+    shape: Shape;
+    /** 刚认出来时的样子，和那一刻笔的位置。调的时候以它们为准。 */
+    base: Shape;
+    atX: number;
+    atY: number;
+    atClientX: number;
+    atClientY: number;
+    adjusting: boolean;
+  } | null;
 }
 
 interface Erasing {
@@ -230,6 +249,10 @@ export class BoardCanvas {
     if (this.frame !== null) {
       cancelAnimationFrame(this.frame);
     }
+    if (this.live?.holdTimer) {
+      clearTimeout(this.live.holdTimer);
+    }
+    this.live = null;
     this.element.remove();
   }
 
@@ -344,6 +367,10 @@ export class BoardCanvas {
       predicted: [],
       lastClientX: event.clientX,
       lastClientY: event.clientY,
+      holdX: event.clientX,
+      holdY: event.clientY,
+      holdTimer: null,
+      snapped: null,
     };
     this.topDirty = true;
     this.schedule();
@@ -384,6 +411,10 @@ export class BoardCanvas {
     if (live?.pointerId !== event.pointerId) {
       return; // 笔悬在屏幕上方移动、鼠标没按着移动：不画
     }
+    if (live.snapped) {
+      this.adjustSnapped(live, event.clientX, event.clientY);
+      return;
+    }
     // 屏幕一帧只发一次 pointermove，但笔一帧里报了好几个位置。
     // 把这几个位置都取出来，线才圆滑（Safari 18.2 起支持；不支持时就用这一次的位置）。
     const samples = event.getCoalescedEvents?.() ?? [];
@@ -400,6 +431,7 @@ export class BoardCanvas {
         );
       }
     }
+    this.watchHold(live, event.clientX, event.clientY);
     this.topDirty = true;
     this.schedule();
   }
@@ -441,12 +473,101 @@ export class BoardCanvas {
     }
     this.live = null;
     this.topDirty = true;
+    this.commit(live);
+    this.schedule();
+  }
+
+  /** 这一笔画完了，记进画里。 */
+  private commit(live: LiveStroke): void {
+    if (live.holdTimer) {
+      clearTimeout(live.holdTimer);
+      live.holdTimer = null;
+    }
+    if (live.snapped) {
+      const { kind, x1, y1, x2, y2 } = live.snapped.shape;
+      this.board.add({
+        color: live.color,
+        size: live.size,
+        pressure: false,
+        points: [round(x1), round(y1), 0.5, round(x2), round(y2), 0.5],
+        shape: kind,
+      });
+      return;
+    }
     this.board.add({
       color: live.color,
       size: live.size,
       pressure: live.pressure,
       points: live.points,
     });
+  }
+
+  /**
+   * 盯着笔是不是停住了。
+   * 笔每次明显动了（离上次记的位置超过 holdSlopPx）就重新计时；
+   * 计时走完都没再动，就拿这一笔去认形状。
+   * 笔停着不动时浏览器不发事件，所以要靠定时器，不能等下一个事件来判断。
+   */
+  private watchHold(live: LiveStroke, clientX: number, clientY: number): void {
+    const options = CONFIG.shapes;
+    if (!options.enabled) {
+      return;
+    }
+    const moved = Math.hypot(clientX - live.holdX, clientY - live.holdY);
+    if (live.holdTimer && moved <= options.holdSlopPx) {
+      return; // 还在原地附近，让计时接着走
+    }
+    live.holdX = clientX;
+    live.holdY = clientY;
+    if (live.holdTimer) {
+      clearTimeout(live.holdTimer);
+    }
+    live.holdTimer = setTimeout(() => {
+      live.holdTimer = null;
+      if (this.live !== live || live.snapped) {
+        return;
+      }
+      const shape = recognize(live.points, this.view.zoom);
+      if (!shape) {
+        return; // 不像任何形状：照旧是手画的一笔
+      }
+      live.predicted = [];
+      live.snapped = {
+        shape,
+        base: shape,
+        atX: this.sceneX(live.lastClientX),
+        atY: this.sceneY(live.lastClientY),
+        atClientX: live.lastClientX,
+        atClientY: live.lastClientY,
+        adjusting: false,
+      };
+      this.topDirty = true;
+      this.schedule();
+    }, options.holdMs);
+  }
+
+  /** 形状认出来了，笔还按着：笔移到哪，形状跟着变。 */
+  private adjustSnapped(live: LiveStroke, clientX: number, clientY: number): void {
+    const snapped = live.snapped;
+    if (!snapped) {
+      return;
+    }
+    if (!snapped.adjusting) {
+      // 笔尖停着也会微微晃。要明显移开了才开始调，免得形状刚变出来就抖。
+      const moved = Math.hypot(clientX - snapped.atClientX, clientY - snapped.atClientY);
+      if (moved <= CONFIG.shapes.holdSlopPx * 2) {
+        return;
+      }
+      snapped.adjusting = true;
+    }
+    snapped.shape = adjust(
+      snapped.base,
+      snapped.atX,
+      snapped.atY,
+      this.sceneX(clientX),
+      this.sceneY(clientY),
+    );
+    this.topDirty = true;
     this.schedule();
   }
 
@@ -475,11 +596,11 @@ export class BoardCanvas {
       if (erasing.hit.has(stroke.id)) {
         continue;
       }
-      const b = inkBounds(stroke);
+      const { bounds: b, hit } = geometry(stroke);
       if (b.maxX < minX || b.minX > maxX || b.maxY < minY || b.minY > maxY) {
         continue;
       }
-      if (eraserHits(stroke, ax, ay, bx, by, radius)) {
+      if (eraserHits(hit, ax, ay, bx, by, radius)) {
         erasing.hit.add(stroke.id);
         this.baseDirty = true;
       }
@@ -575,17 +696,17 @@ export class BoardCanvas {
     this.spaceHeld = false;
     this.mousePan = null;
     // 画到一半被切走：已经画出来的留下。
-    if (this.live && this.live.points.length > 3) {
-      const live = this.live;
-      this.live = null;
-      this.board.add({
-        color: live.color,
-        size: live.size,
-        pressure: live.pressure,
-        points: live.points,
-      });
-    }
+    const live = this.live;
     this.live = null;
+    if (live) {
+      if (live.holdTimer) {
+        clearTimeout(live.holdTimer);
+        live.holdTimer = null;
+      }
+      if (live.points.length > 3 || live.snapped) {
+        this.commit(live);
+      }
+    }
     if (this.erasing) {
       const hit = this.erasing.hit;
       this.erasing = null;
@@ -690,7 +811,7 @@ export class BoardCanvas {
     const bottom = topEdge + this.height / this.view.zoom;
     const fading = this.erasing?.hit;
     for (const stroke of this.board.visible()) {
-      const { path, bounds } = geometry(stroke);
+      const { path, bounds, stroked } = geometry(stroke);
       if (
         this.width > 0 &&
         (bounds.maxX < left || bounds.minX > right || bounds.maxY < topEdge || bounds.minY > bottom)
@@ -699,8 +820,7 @@ export class BoardCanvas {
       }
       // 橡皮擦碰到、还没抬笔的，先画淡一点。
       ctx.globalAlpha = fading?.has(stroke.id) ? 0.2 : 1;
-      ctx.fillStyle = stroke.color;
-      ctx.fill(path);
+      paint(ctx, path, stroked, stroke.color, stroke.size);
     }
     ctx.globalAlpha = 1;
   }
@@ -713,13 +833,15 @@ export class BoardCanvas {
     this.clear(ctx);
     this.applyTransform(ctx);
     const live = this.live;
-    if (live) {
+    if (live?.snapped) {
+      paint(ctx, shapePath(live.snapped.shape), true, live.color, live.size);
+    } else if (live) {
       const points =
         live.predicted.length > 0 ? [...live.points, ...live.predicted] : live.points;
-      ctx.fillStyle = live.color;
-      ctx.fill(
-        new Path2D(inkPathData({ points, size: live.size, pressure: live.pressure }, false)),
+      const path = new Path2D(
+        inkPathData({ points, size: live.size, pressure: live.pressure }, false),
       );
+      paint(ctx, path, false, live.color, live.size);
     }
     if (this.erasing) {
       ctx.beginPath();

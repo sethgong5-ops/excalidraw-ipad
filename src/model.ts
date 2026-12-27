@@ -22,8 +22,13 @@ export interface Stroke {
   size: number;
   /** 有没有真实的压感。鼠标画的没有，粗细按运笔快慢模拟。 */
   pressure: boolean;
-  /** 一个点三个数：x、y、压力（0 到 1），连着排。 */
+  /**
+   * 一个点三个数：x、y、压力（0 到 1），连着排。
+   * 规整的形状（shape 有值）只有两个点：直线是起点和终点，方框和椭圆是外框的左上角和右下角。
+   */
   points: number[];
+  /** 画完停一下变出来的规整形状。手画的笔迹没有这一项。 */
+  shape?: "line" | "rect" | "ellipse";
 }
 
 /** 画变了的时候通知出去。local 是本机改的，remote 是别的设备同步来的。 */
@@ -73,7 +78,11 @@ export function isStroke(value: unknown): value is Stroke {
     typeof s.pressure === "boolean" &&
     Array.isArray(s.points) &&
     s.points.length % 3 === 0 &&
-    s.points.every((n) => typeof n === "number" && Number.isFinite(n))
+    s.points.every((n) => typeof n === "number" && Number.isFinite(n)) &&
+    (s.shape === undefined ||
+      ((s.shape === "line" || s.shape === "rect" || s.shape === "ellipse") &&
+        // 删掉的传过来时不带点，所以也可以是空的
+        (s.points.length === 6 || s.points.length === 0)))
   );
 }
 
@@ -132,7 +141,7 @@ export class Board {
   }
 
   /** 画完一笔。 */
-  add(input: Pick<Stroke, "color" | "size" | "pressure" | "points">): Stroke {
+  add(input: Pick<Stroke, "color" | "size" | "pressure" | "points" | "shape">): Stroke {
     // 同一毫秒里画了两笔（正常画不出来，程序里可能）也要分出先后。
     this.lastCreated = Math.max(Date.now(), this.lastCreated + 1);
     const stroke: Stroke = {

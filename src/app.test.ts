@@ -229,6 +229,30 @@ describe("有同步服务时", () => {
     expect(other.board.visible().every((s) => s.points.length > 0)).toBe(true);
   });
 
+  it("规整的形状也同步过去，重开之后还在", async () => {
+    await open();
+    await enterToken(TOKEN);
+    await until(() => badge()!.textContent === "已同步", "显示已同步");
+    const circle = app!.board.add({
+      color: "#1971c2",
+      size: 5,
+      pressure: false,
+      points: [10, 10, 0.5, 90, 90, 0.5],
+      shape: "ellipse",
+    });
+    await app!.getSync()!.syncNow();
+
+    const other = otherDevice();
+    await other.sync();
+    expect(other.board.get(circle.id)).toMatchObject({
+      shape: "ellipse",
+      points: [10, 10, 0.5, 90, 90, 0.5],
+    });
+
+    await reopen();
+    expect(app!.board.get(circle.id)?.shape).toBe("ellipse");
+  });
+
   it("口令和同步进度记在本机：重开不用再填，也不会把画重复取一遍", async () => {
     await open();
     drawLine(100);

@@ -2,7 +2,7 @@
  * 在模拟的浏览器里，向画布发笔、手指、鼠标的事件，看画的数据和画布位置变成了什么。
  * 这里验证的是“谁的动作被当成了什么”，验证不了 iPad 上的手感和 Safari 自己的行为。
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { BoardCanvas } from "./canvas";
 import { CONFIG } from "./config";
@@ -319,6 +319,222 @@ describe("橡皮擦", () => {
     expect(strokes()).toHaveLength(2);
     draw("pen", [10, 55], [90, 55]);
     expect(strokes()).toHaveLength(1);
+  });
+});
+
+describe("画完不抬笔，停一下，变成规整的形状", () => {
+  beforeEach(() => {
+    // 只接管定时器，好让“停了半秒”在测试里一瞬间过去
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const hold = (ms: number = CONFIG.shapes.holdMs) => vi.advanceTimersByTime(ms);
+
+  /** 用笔沿着几个拐点画过去，不抬笔。 */
+  function trace(corners: number[][], step = 6) {
+    tick(1000);
+    pointer("pointerdown", "pen", 50, corners[0][0], corners[0][1]);
+    for (let i = 0; i + 1 < corners.length; i++) {
+      const [ax, ay] = corners[i];
+      const [bx, by] = corners[i + 1];
+      const n = Math.max(1, Math.round(Math.hypot(bx - ax, by - ay) / step));
+      for (let k = 1; k <= n; k++) {
+        pointer("pointermove", "pen", 50, ax + ((bx - ax) * k) / n, ay + ((by - ay) * k) / n);
+      }
+    }
+  }
+
+  const circle = (cx: number, cy: number, r: number) => {
+    const corners: number[][] = [];
+    for (let a = 0; a <= 360; a += 6) {
+      const rad = (a * Math.PI) / 180;
+      corners.push([cx + r * Math.cos(rad), cy + r * 1.06 * Math.sin(rad)]);
+    }
+    return corners;
+  };
+
+  const lift = (x: number, y: number) => pointer("pointerup", "pen", 50, x, y);
+
+  it("直线：停够时间再抬笔，存下来的是一条直线", () => {
+    trace([[100, 100], [200, 130], [300, 150], [400, 190]]);
+    hold();
+    lift(400, 190);
+    const [stroke] = strokes();
+    expect(stroke.shape).toBe("line");
+    expect(stroke.points).toEqual([100, 100, 0.5, 400, 190, 0.5]);
+  });
+
+  it("没停够就抬笔：还是手画的一笔", () => {
+    trace([[100, 100], [400, 190]]);
+    hold(CONFIG.shapes.holdMs - 100);
+    lift(400, 190);
+    expect(strokes()[0].shape).toBeUndefined();
+    expect(strokes()[0].points.length).toBeGreaterThan(6);
+  });
+
+  it("一直在动（哪怕画了很久）不会变", () => {
+    tick(1000);
+    pointer("pointerdown", "pen", 50, 100, 100);
+    for (let i = 1; i <= 20; i++) {
+      hold(200);
+      pointer("pointermove", "pen", 50, 100 + i * 15, 100);
+    }
+    lift(400, 100);
+    expect(strokes()[0].shape).toBeUndefined();
+  });
+
+  it("停住时笔尖微微晃动，不会打断计时", () => {
+    trace([[100, 100], [400, 190]]);
+    for (let i = 0; i < 5; i++) {
+      hold(100);
+      pointer("pointermove", "pen", 50, 400 + (i % 2 ? 1 : -1), 190 + (i % 2 ? -1 : 1));
+    }
+    lift(400, 190);
+    expect(strokes()[0].shape).toBe("line");
+  });
+
+  it("方框：长宽差不多的变成正方形", () => {
+    trace([[100, 100], [300, 104], [296, 310], [98, 305], [102, 108]]);
+    hold();
+    lift(102, 108);
+    const [stroke] = strokes();
+    expect(stroke.shape).toBe("rect");
+    const [x1, y1, , x2, y2] = stroke.points;
+    expect(x2 - x1).toBeCloseTo(y2 - y1);
+    expect(x2 - x1).toBeGreaterThan(190);
+  });
+
+  it("长方形保持画的长宽", () => {
+    trace([[100, 100], [400, 100], [400, 200], [100, 200], [100, 104]]);
+    hold();
+    lift(100, 104);
+    expect(strokes()[0]).toMatchObject({ shape: "rect", points: [100, 100, 0.5, 400, 200, 0.5] });
+  });
+
+  it("圆：不太圆的一圈变成正圆", () => {
+    trace(circle(300, 300, 80));
+    hold();
+    lift(380, 300);
+    const [stroke] = strokes();
+    expect(stroke.shape).toBe("ellipse");
+    const [x1, y1, , x2, y2] = stroke.points;
+    expect(x2 - x1).toBeCloseTo(y2 - y1);
+    expect((x1 + x2) / 2).toBeCloseTo(300, 0);
+  });
+
+  it("变成直线后笔没抬：接着移动，终点跟着笔走", () => {
+    trace([[100, 100], [400, 190]]);
+    hold();
+    pointer("pointermove", "pen", 50, 450, 260);
+    pointer("pointermove", "pen", 50, 500, 330);
+    lift(500, 330);
+    expect(strokes()[0]).toMatchObject({ shape: "line", points: [100, 100, 0.5, 500, 330, 0.5] });
+  });
+
+  it("变成圆后笔没抬：往外移就放大，中心不动", () => {
+    trace(circle(300, 300, 80));
+    hold();
+    pointer("pointermove", "pen", 50, 420, 300);
+    pointer("pointermove", "pen", 50, 460, 300); // 离中心从 80 到 160
+    lift(460, 300);
+    const [x1, y1, , x2, y2] = strokes()[0].points;
+    expect((x1 + x2) / 2).toBeCloseTo(300, 0);
+    expect((y1 + y2) / 2).toBeCloseTo(300, 0);
+    expect(x2 - x1).toBeGreaterThan(300);
+  });
+
+  it("形状刚变出来时笔尖的一点晃动，不会把它带歪", () => {
+    trace([[100, 100], [400, 190]]);
+    hold();
+    pointer("pointermove", "pen", 50, 402, 191);
+    lift(402, 191);
+    expect(strokes()[0].points).toEqual([100, 100, 0.5, 400, 190, 0.5]);
+  });
+
+  it("不像任何形状的（锯齿线），停多久都还是手画的", () => {
+    trace([[100, 100], [140, 200], [180, 100], [220, 200], [260, 100]]);
+    hold(3000);
+    lift(260, 100);
+    expect(strokes()[0].shape).toBeUndefined();
+  });
+
+  it("写字大小的小圈，停一下也不变", () => {
+    trace(circle(300, 300, 10), 2);
+    hold();
+    lift(310, 300);
+    expect(strokes()[0].shape).toBeUndefined();
+  });
+
+  it("形状和普通的一笔一样：撤销拿掉，重做放回", () => {
+    trace([[100, 100], [400, 190]]);
+    hold();
+    lift(400, 190);
+    canvas.undo();
+    expect(strokes()).toHaveLength(0);
+    canvas.redo();
+    expect(strokes()[0].shape).toBe("line");
+  });
+
+  it("橡皮擦：划过方框的边才擦掉，从框里面划过不算", () => {
+    trace([[100, 100], [400, 100], [400, 300], [100, 300], [100, 104]]);
+    hold();
+    lift(100, 104);
+    canvas.setTool("eraser");
+    vi.useRealTimers();
+    draw("pen", [200, 180], [300, 220]); // 在框里面
+    expect(strokes()).toHaveLength(1);
+    draw("pen", [380, 200], [420, 200]); // 横穿右边
+    expect(strokes()).toHaveLength(0);
+  });
+
+  it("橡皮擦：圆也是划过那一圈线才擦掉", () => {
+    trace(circle(300, 300, 80));
+    hold();
+    lift(380, 300);
+    canvas.setTool("eraser");
+    vi.useRealTimers();
+    draw("pen", [280, 290], [320, 310]); // 圆心附近
+    expect(strokes()).toHaveLength(1);
+    draw("pen", [300, 200], [300, 240]); // 穿过顶上的弧
+    expect(strokes()).toHaveLength(0);
+  });
+
+  it("鼠标也一样：画完按着不动", () => {
+    tick(1000);
+    pointer("pointerdown", "mouse", 50, 100, 100);
+    for (let i = 1; i <= 30; i++) {
+      pointer("pointermove", "mouse", 50, 100 + i * 10, 100 + i * 3);
+    }
+    hold();
+    pointer("pointerup", "mouse", 50, 400, 190);
+    expect(strokes()[0].shape).toBe("line");
+  });
+
+  it("在 config.ts 里关掉之后，停多久都不变", () => {
+    const shapes = CONFIG.shapes as { enabled: boolean };
+    shapes.enabled = false;
+    try {
+      trace([[100, 100], [400, 190]]);
+      hold(3000);
+      lift(400, 190);
+      expect(strokes()[0].shape).toBeUndefined();
+    } finally {
+      shapes.enabled = true;
+    }
+  });
+
+  it("画布放大后画的形状，位置和大小记的是画上的，不是屏幕上的", () => {
+    canvas.destroy();
+    canvas = new BoardCanvas(board, { view: { scrollX: 0, scrollY: 0, zoom: 2 } });
+    document.body.append(canvas.element);
+    trace([[100, 100], [400, 100], [400, 200], [100, 200], [100, 104]]);
+    hold();
+    lift(100, 104);
+    expect(strokes()[0]).toMatchObject({ shape: "rect", points: [50, 50, 0.5, 200, 100, 0.5] });
   });
 });
 
